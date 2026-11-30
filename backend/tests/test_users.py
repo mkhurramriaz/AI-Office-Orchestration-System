@@ -2,6 +2,9 @@ import pytest
 from httpx import AsyncClient
 
 from app.models.user import User
+from app.models.enums import Department, ProfessionalRole, ProjectStatus, TaskStatus, UserRole
+from app.models.project import Project
+from app.models.task import Task
 from tests.conftest import get_token_headers
 
 
@@ -87,6 +90,62 @@ async def test_admin_overview_reports_real_organization_counts(async_client: Asy
 async def test_manager_cannot_read_admin_overview(async_client: AsyncClient, manager_user: User):
     response = await async_client.get("/api/v1/admin/overview", headers=get_token_headers(manager_user))
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_admin_overview_includes_manager_and_employee_workload_aggregates(
+    async_client: AsyncClient,
+    db_session,
+    admin_user: User,
+    manager_user: User,
+    employee_user: User,
+    other_employee_user: User,
+):
+    project = Project(
+        project_name="Manager project",
+        created_by=manager_user.id,
+        status=ProjectStatus.ACTIVE,
+    )
+    manager_user.job_title = None
+    manager_user.professional_role = ProfessionalRole.PROJECT_MANAGER
+    employee_user.professional_role = ProfessionalRole.AI_ENGINEER
+    await db_session.flush()
+    db_session.add(project)
+    await db_session.flush()
+    for code, status, assignee in [
+        ("T1", TaskStatus.TODO, employee_user.id),
+        ("T2", TaskStatus.IN_PROGRESS, other_employee_user.id),
+        ("T3", TaskStatus.COMPLETED, employee_user.id),
+        ("T4", TaskStatus.BLOCKED, None),
+    ]:
+        db_session.add(Task(
+            project_id=project.id,
+            task_code=code,
+            title=f"Task {code}",
+            department=Department.WEB,
+            status=status,
+            assigned_to=assignee,
+        ))
+    await db_session.commit()
+
+    response = await async_client.get("/api/v1/admin/overview", headers=get_token_headers(admin_user))
+
+    assert response.status_code == 200
+    data = response.json()
+    manager = next(item for item in data["managers"] if item["id"] == str(manager_user.id))
+    employee = next(item for item in data["employees"] if item["id"] == str(employee_user.id))
+    other_employee = next(item for item in data["employees"] if item["id"] == str(other_employee_user.id))
+    assert manager["team_size"] == 2
+    assert manager["projects_managed"] == 1
+    assert manager["role"] == "MANAGER"
+    assert manager["professional_role"] == "PROJECT_MANAGER"
+    assert manager["job_title"] is None
+    assert (manager["total_tasks"], manager["pending_tasks"], manager["in_progress_tasks"], manager["completed_tasks"]) == (4, 1, 1, 1)
+    assert (employee["total_assigned_tasks"], employee["pending_tasks"], employee["completed_tasks"]) == (2, 1, 1)
+    assert employee["role"] == "EMPLOYEE"
+    assert employee["professional_role"] == "AI_ENGINEER"
+    assert employee["job_title"] == "EMPLOYEE Specialist"
+    assert (other_employee["total_assigned_tasks"], other_employee["in_progress_tasks"]) == (1, 1)
 
 
 @pytest.mark.asyncio

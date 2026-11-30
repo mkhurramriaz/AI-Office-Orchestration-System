@@ -7,7 +7,7 @@ import { AuthProvider } from '../auth/AuthProvider'
 import { authApi } from '../api/auth'
 import { adminApi } from '../api/admin'
 import { workspaceApi } from '../api/workspace'
-import type { AdminOverview, Notification, User } from '../types/api'
+import type { AdminOverview, EmployeeOverviewItem, ManagerOverviewItem, Notification, User } from '../types/api'
 import App from '../App'
 
 vi.mock('../api/auth', () => ({ authApi: { me: vi.fn(), login: vi.fn(), register: vi.fn() } }))
@@ -16,8 +16,10 @@ vi.mock('../api/workspace', () => ({ workspaceApi: { projects: vi.fn(), project:
 
 const date = '2026-11-27T10:00:00Z'
 const admin: User = { id: 'admin-1', email: 'admin@example.com', full_name: 'Ada Admin', role: 'ADMIN', department: 'OPERATIONS', job_title: 'Administrator', professional_role: null, is_active: true, created_at: date, updated_at: date }
-const employee: User = { ...admin, id: 'employee-1', email: 'employee@example.com', full_name: 'Evan Employee', role: 'EMPLOYEE', department: 'AI', professional_role: 'AI_ENGINEER', job_title: 'AI Engineer' }
-const overview: AdminOverview = { total_users: 2, active_users: 2, inactive_users: 0, users_by_account_role: { ADMIN: 1, MANAGER: 0, EMPLOYEE: 1 }, employees_by_department: { AI: 1 }, employees_by_professional_role: { AI_ENGINEER: 1 }, total_projects: 1, projects_by_status: { ACTIVE: 1 }, total_tasks: 2, tasks_by_status: { TODO: 1, IN_PROGRESS: 1 } }
+const employee: User = { ...admin, id: 'employee-1', email: 'employee@example.com', full_name: 'Evan Employee', role: 'EMPLOYEE', department: 'AI', professional_role: 'AI_ENGINEER', job_title: 'Applied AI Specialist' }
+const manager: ManagerOverviewItem = { ...employee, id: 'manager-1', email: 'manager@example.com', full_name: 'Mina Manager', role: 'MANAGER', department: 'OPERATIONS', professional_role: 'PROJECT_MANAGER', job_title: null, team_size: 1, projects_managed: 2, total_tasks: 5, pending_tasks: 1, in_progress_tasks: 2, completed_tasks: 2 }
+const employeeOverview: EmployeeOverviewItem = { ...employee, total_assigned_tasks: 3, pending_tasks: 1, in_progress_tasks: 1, completed_tasks: 1 }
+const overview: AdminOverview = { total_users: 2, active_users: 2, inactive_users: 0, users_by_account_role: { ADMIN: 1, MANAGER: 0, EMPLOYEE: 1 }, employees_by_department: { AI: 1 }, employees_by_professional_role: { AI_ENGINEER: 1 }, total_projects: 1, projects_by_status: { ACTIVE: 1 }, total_tasks: 2, tasks_by_status: { TODO: 1, IN_PROGRESS: 1 }, managers: [manager], employees: [employeeOverview] }
 const notification: Notification = { id: 'notice-1', recipient_id: admin.id, title: 'Task updated', message: 'A task status changed.', notification_type: 'STATUS_CHANGED', is_read: false, created_at: date }
 const page = { items: [employee], total: 1, page: 1, size: 10, pages: 1 }
 
@@ -46,8 +48,34 @@ describe('admin dashboard', () => {
     renderAt('/')
     expect(await screen.findByRole('heading', { name: 'Organization overview' })).toBeInTheDocument()
     expect(await screen.findByText('2 active · 0 inactive')).toBeInTheDocument()
-    expect(screen.getByText('AI Engineer')).toBeInTheDocument()
+    expect(screen.getAllByText('AI Engineer').length).toBeGreaterThan(0)
     expect(screen.getByText('Task updated')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Managers' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Employees' })).toBeInTheDocument()
+    expect(screen.getByText('Mina Manager')).toBeInTheDocument()
+    expect(screen.getByText('Evan Employee')).toBeInTheDocument()
+    const managerRow = screen.getByText('Mina Manager').closest('tr')!
+    const employeeRow = screen.getByText('Evan Employee').closest('tr')!
+    expect(within(managerRow).getByText('Not provided')).toBeInTheDocument()
+    expect(within(managerRow).getByText('Manager')).toBeInTheDocument()
+    expect(within(managerRow).getByText('Project Manager')).toBeInTheDocument()
+    expect(within(employeeRow).getByText(/Designation: Applied AI Specialist/)).toBeInTheDocument()
+    expect(within(employeeRow).getByText('Employee')).toBeInTheDocument()
+    expect(within(employeeRow).getByText('AI Engineer')).toBeInTheDocument()
+  })
+
+  it('filters manager rows and opens the shared account details dialog', async () => {
+    const user = userEvent.setup()
+    renderAt('/')
+    await screen.findByText('Mina Manager')
+    await user.type(screen.getByPlaceholderText('Search managers…'), 'no match')
+    expect(screen.getByText('No managers match')).toBeInTheDocument()
+    await user.clear(screen.getByPlaceholderText('Search managers…'))
+    await user.click(screen.getAllByRole('button', { name: 'View details' })[0])
+    expect(screen.getByRole('dialog', { name: 'Account details' })).toHaveTextContent('Mina Manager')
+    expect(screen.getByRole('dialog', { name: 'Account details' })).toHaveTextContent('Project Manager')
+    expect(screen.getByRole('dialog', { name: 'Account details' })).toHaveTextContent('Designation')
+    expect(screen.getByRole('dialog', { name: 'Account details' })).toHaveTextContent('Not provided')
   })
 
   it('blocks non-admins from admin pages', async () => {
@@ -117,6 +145,6 @@ describe('admin dashboard', () => {
     cleanup()
     vi.mocked(adminApi.overview).mockRejectedValue(new Error('Service unavailable'))
     renderAt('/')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable')
+    await waitFor(() => expect(screen.getAllByRole('alert').some(alert => alert.textContent?.includes('Service unavailable'))).toBe(true))
   })
 })

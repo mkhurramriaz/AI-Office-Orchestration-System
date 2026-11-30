@@ -729,3 +729,26 @@ class TestRAGConfiguration:
 
         # Restore cache state for subsequent tests
         get_embedding_function.cache_clear()
+
+    def test_document_and_query_embeddings_share_model_and_dimensions(self):
+        from app.rag import embeddings
+
+        embeddings.get_embedding_function.cache_clear()
+        embeddings.get_query_embedding_function.cache_clear()
+        constructor = MagicMock()
+        with (
+            patch("app.rag.embeddings.get_settings") as get_settings,
+            patch("app.rag.embeddings.GoogleGenerativeAIEmbeddings", constructor),
+        ):
+            get_settings.return_value.GEMINI_API_KEY = "test-key"
+            embeddings.get_embedding_function()
+            embeddings.get_query_embedding_function()
+
+        document_args = constructor.call_args_list[0].kwargs
+        query_args = constructor.call_args_list[1].kwargs
+        assert document_args["model"] == query_args["model"] == "models/gemini-embedding-001"
+        assert document_args["output_dimensionality"] == query_args["output_dimensionality"] == 3072
+        assert document_args["task_type"] == "retrieval_document"
+        assert query_args["task_type"] == "retrieval_query"
+        embeddings.get_embedding_function.cache_clear()
+        embeddings.get_query_embedding_function.cache_clear()
