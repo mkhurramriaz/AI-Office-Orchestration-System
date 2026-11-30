@@ -1,7 +1,8 @@
 import json
 from functools import lru_cache
 from typing import Annotated, Any
-from pydantic import BeforeValidator, Field
+from urllib.parse import urlsplit
+from pydantic import BeforeValidator, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -75,6 +76,40 @@ class Settings(BaseSettings):
     # Phase 3B — RAG retrieval
     RAG_TOP_K: int = Field(default=4, ge=1, le=20)
     RAG_MIN_RELEVANCE_SCORE: float = Field(default=0.2, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        """Reject development authentication and permissive CORS in production."""
+        if self.ENVIRONMENT.strip().lower() not in {"prod", "production"}:
+            return self
+
+        default_secret = "taskflow-insecure-secret-key-change-in-production-for-jwt-tokens-0987654321"
+        secret = self.SECRET_KEY.strip()
+        if len(secret) < 32 or secret == default_secret:
+            raise ValueError(
+                "Production requires a non-default SECRET_KEY with at least 32 characters."
+            )
+
+        if not self.BACKEND_CORS_ORIGINS:
+            raise ValueError("Production requires at least one BACKEND_CORS_ORIGINS entry.")
+
+        for origin in self.BACKEND_CORS_ORIGINS:
+            parsed = urlsplit(origin)
+            if (
+                "*" in origin
+                or parsed.scheme != "https"
+                or not parsed.netloc
+                or parsed.path not in ("", "/")
+                or parsed.query
+                or parsed.fragment
+                or parsed.username is not None
+                or parsed.password is not None
+            ):
+                raise ValueError(
+                    "Production BACKEND_CORS_ORIGINS must contain exact HTTPS origins "
+                    "without paths, credentials, queries, fragments, or wildcards."
+                )
+        return self
 
 
 @lru_cache

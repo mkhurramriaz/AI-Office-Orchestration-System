@@ -1,0 +1,42 @@
+name: taskflow-ai
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: taskflow-ai-backend:local
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+      PORT: "${PORT:-8000}"
+      SECRET_KEY: "${SECRET_KEY:?Set SECRET_KEY in the root .env to a strong random value}"
+      BACKEND_CORS_ORIGINS: "${BACKEND_CORS_ORIGINS:?Set BACKEND_CORS_ORIGINS in the root .env to exact HTTPS frontend origins}"
+      CHROMA_PERSIST_DIRECTORY: /app/Data/chroma_db
+      DOCUMENTS_DIRECTORY: /app/Data/documents
+    ports:
+      - "127.0.0.1:${PORT:-8000}:${PORT:-8000}"
+    volumes:
+      - chroma_data:/app/Data/chroma_db
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json, os, urllib.request;
+          response = urllib.request.urlopen(
+          'http://127.0.0.1:' + os.environ.get('PORT', '8000') + '/health',
+          timeout=5);
+          data = json.load(response);
+          raise SystemExit(0 if data.get('status') == 'healthy' else 1)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  chroma_data:
