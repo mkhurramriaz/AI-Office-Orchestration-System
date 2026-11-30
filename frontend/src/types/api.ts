@@ -30,6 +30,24 @@ export interface AdminOverview {
   projects_by_status: Partial<Record<ProjectStatus, number>>
   total_tasks: number
   tasks_by_status: Partial<Record<TaskStatus, number>>
+  managers: ManagerOverviewItem[]
+  employees: EmployeeOverviewItem[]
+}
+
+export interface ManagerOverviewItem extends User {
+  team_size: number
+  projects_managed: number
+  total_tasks: number
+  pending_tasks: number
+  in_progress_tasks: number
+  completed_tasks: number
+}
+
+export interface EmployeeOverviewItem extends User {
+  total_assigned_tasks: number
+  pending_tasks: number
+  in_progress_tasks: number
+  completed_tasks: number
 }
 
 export interface Notification {

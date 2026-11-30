@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -13,6 +14,18 @@ from app.core.config import get_settings
 from app.rag.retrieval import retrieve_documents
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_exception_message(exc: Exception) -> str:
+    """Return diagnostic text with configured credentials and token patterns redacted."""
+    message = str(exc)
+    settings = get_settings()
+    for secret in (settings.GEMINI_API_KEY, settings.GROQ_API_KEY):
+        if secret:
+            message = message.replace(secret, "[REDACTED]")
+    message = re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[REDACTED]", message)
+    message = re.sub(r"\b(?:AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z_-]{20,})\b", "[REDACTED]", message)
+    return message
 
 NO_CONTEXT_ANSWER = (
     "I couldn't find relevant indexed documents to answer that question. "
@@ -99,8 +112,12 @@ class RAGChatService:
 
         try:
             sources = await asyncio.to_thread(self._retriever, question.strip(), top_k)
-        except Exception:
-            logger.error("Document retrieval failed.")
+        except Exception as exc:
+            logger.error(
+                "Document retrieval failed (%s): %s",
+                type(exc).__name__,
+                _safe_exception_message(exc),
+            )
             raise RetrievalError("Document retrieval is temporarily unavailable.") from None
 
         if not sources:

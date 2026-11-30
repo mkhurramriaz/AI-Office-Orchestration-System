@@ -10,7 +10,8 @@ from app.models.enums import Department, ProfessionalRole, ProjectStatus, TaskSt
 from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
-from app.schemas.admin import AdminOverviewResponse
+from app.schemas.admin import AdminOverviewResponse, EmployeeOverviewItem, ManagerOverviewItem
+from app.schemas.user import UserResponse
 
 router = APIRouter()
 
@@ -33,6 +34,55 @@ async def get_admin_overview(
     professional_counts = {role.value: grouped_professional_roles.get(role.value, 0) for role in ProfessionalRole}
     project_counts = await _group_counts(session, Project, Project.status)
     task_counts = await _group_counts(session, Task, Task.status)
+
+    manager_result = await session.execute(
+        select(User).where(User.role == UserRole.MANAGER).order_by(User.full_name)
+    )
+    managers = manager_result.scalars().all()
+    manager_stats: dict[object, tuple[int, int, int, int, int, int]] = {}
+    if managers:
+        manager_ids = [manager.id for manager in managers]
+        manager_result = await session.execute(
+            select(
+                Project.created_by,
+                func.count(func.distinct(Project.id)),
+                func.count(func.distinct(case((User.role == UserRole.EMPLOYEE, Task.assigned_to)))),
+                func.count(Task.id),
+                func.sum(case((Task.status == TaskStatus.TODO, 1), else_=0)),
+                func.sum(case((Task.status == TaskStatus.IN_PROGRESS, 1), else_=0)),
+                func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)),
+            )
+            .outerjoin(Task, Task.project_id == Project.id)
+            .outerjoin(User, Task.assigned_to == User.id)
+            .where(Project.created_by.in_(manager_ids))
+            .group_by(Project.created_by)
+        )
+        manager_stats = {
+            row[0]: tuple(int(value or 0) for value in row[1:])
+            for row in manager_result.all()
+        }
+
+    employee_result = await session.execute(
+        select(User).where(User.role == UserRole.EMPLOYEE).order_by(User.full_name)
+    )
+    employees = employee_result.scalars().all()
+    employee_stats: dict[object, tuple[int, int, int, int]] = {}
+    if employees:
+        employee_result = await session.execute(
+            select(
+                Task.assigned_to,
+                func.count(Task.id),
+                func.sum(case((Task.status == TaskStatus.TODO, 1), else_=0)),
+                func.sum(case((Task.status == TaskStatus.IN_PROGRESS, 1), else_=0)),
+                func.sum(case((Task.status == TaskStatus.COMPLETED, 1), else_=0)),
+            )
+            .where(Task.assigned_to.in_([employee.id for employee in employees]))
+            .group_by(Task.assigned_to)
+        )
+        employee_stats = {
+            row[0]: tuple(int(value or 0) for value in row[1:])
+            for row in employee_result.all()
+        }
     totals = await session.execute(
         select(
             func.count(User.id),
@@ -51,4 +101,26 @@ async def get_admin_overview(
         projects_by_status=project_counts,
         total_tasks=sum(task_counts.values()),
         tasks_by_status=task_counts,
+        managers=[
+            ManagerOverviewItem(
+                **UserResponse.model_validate(manager).model_dump(),
+                team_size=(stats := manager_stats.get(manager.id, (0, 0, 0, 0, 0, 0)))[1],
+                projects_managed=stats[0],
+                total_tasks=stats[2],
+                pending_tasks=stats[3],
+                in_progress_tasks=stats[4],
+                completed_tasks=stats[5],
+            )
+            for manager in managers
+        ],
+        employees=[
+            EmployeeOverviewItem(
+                **UserResponse.model_validate(employee).model_dump(),
+                total_assigned_tasks=(stats := employee_stats.get(employee.id, (0, 0, 0, 0)))[0],
+                pending_tasks=stats[1],
+                in_progress_tasks=stats[2],
+                completed_tasks=stats[3],
+            )
+            for employee in employees
+        ],
     )

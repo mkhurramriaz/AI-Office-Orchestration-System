@@ -18,8 +18,9 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 # Model used for all document and query embeddings.
-# text-embedding-004 is Google's current best-in-class embedding model.
-GEMINI_EMBEDDING_MODEL: str = "models/text-embedding-004"
+# Keep document and query vectors in the same explicit dimensionality.
+GEMINI_EMBEDDING_MODEL: str = "models/gemini-embedding-001"
+GEMINI_EMBEDDING_DIMENSIONS: int = 3072
 
 
 @lru_cache(maxsize=1)
@@ -48,6 +49,7 @@ def get_embedding_function() -> GoogleGenerativeAIEmbeddings:
         model=GEMINI_EMBEDDING_MODEL,
         google_api_key=settings.GEMINI_API_KEY,
         task_type="retrieval_document",  # optimise embeddings for retrieval
+        output_dimensionality=GEMINI_EMBEDDING_DIMENSIONS,
     )
 
 
@@ -61,4 +63,5 @@ def get_query_embedding_function() -> GoogleGenerativeAIEmbeddings:
         model=GEMINI_EMBEDDING_MODEL,
         google_api_key=settings.GEMINI_API_KEY,
         task_type="retrieval_query",
+        output_dimensionality=GEMINI_EMBEDDING_DIMENSIONS,
     )

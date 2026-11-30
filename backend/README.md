@@ -78,6 +78,30 @@ python --version
 
 ---
 
+## Local development: bootstrap the first Admin
+
+Public registration cannot create an `ADMIN` account. To provision the first
+administrator for a local development PostgreSQL database, run this one-time
+interactive command from the `backend` directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.bootstrap_admin
+```
+
+The command reads the existing backend environment configuration and refuses
+to run unless `ENVIRONMENT` is `development`, `dev`, or `local` and the
+PostgreSQL host is `localhost`, `127.0.0.1`, or `::1`. It prompts for profile
+fields and reads the password with hidden input (and confirmation). The
+designation is stored as `job_title`; account role is always `ADMIN`.
+
+Choose a department from the displayed `Department` enum. Professional role
+may be left blank; `admin` is not a professional-role enum value. The command
+uses the existing user service and password hasher, serializes concurrent
+attempts, checks for an existing Admin, and commits only after successful
+creation. It refuses to create a second Admin and does not promote or edit
+existing users. Never put a password in command-line arguments or environment
+files for this operation.
+
 ## 4. Dependency Installation
 
 To install all verified dependencies:
